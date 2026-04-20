@@ -66,6 +66,18 @@ def get_monthly_summary(df, year, month):
             'count': 0
         }
     
+    df = df.copy()
+    df = df.dropna(subset=['日期'])
+    
+    if df.empty:
+        return {
+            'total': 0,
+            'category_summary': pd.DataFrame(),
+            'payment_summary': pd.DataFrame(),
+            'daily_summary': pd.DataFrame(),
+            'count': 0
+        }
+    
     filtered = df[(df['日期'].dt.year == year) & (df['日期'].dt.month == month)]
     
     total = filtered['金额'].sum()
@@ -93,6 +105,11 @@ def get_trend_data(df, months=6):
         return pd.DataFrame()
     
     df = df.copy()
+    df = df.dropna(subset=['日期'])
+    
+    if df.empty:
+        return pd.DataFrame()
+    
     df['年月'] = df['日期'].dt.to_period('M')
     
     trend = df.groupby('年月')['金额'].sum().reset_index()
@@ -106,6 +123,11 @@ def get_category_trend(df):
         return pd.DataFrame()
     
     df = df.copy()
+    df = df.dropna(subset=['日期'])
+    
+    if df.empty:
+        return pd.DataFrame()
+    
     df['年月'] = df['日期'].dt.to_period('M')
     
     category_trend = df.groupby(['年月', '类别'])['金额'].sum().reset_index()
@@ -117,7 +139,16 @@ def get_available_years(df):
     if df.empty:
         return [datetime.now().year]
     
-    years = sorted(df['日期'].dt.year.unique(), reverse=True)
+    valid_dates = df['日期'].dropna()
+    if valid_dates.empty:
+        return [datetime.now().year]
+    
+    years = sorted(valid_dates.dt.year.unique(), reverse=True)
+    years = [int(year) for year in years if not pd.isna(year)]
+    
+    if not years:
+        return [datetime.now().year]
+    
     current_year = datetime.now().year
     
     if current_year not in years:
