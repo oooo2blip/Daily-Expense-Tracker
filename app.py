@@ -36,6 +36,23 @@ with st.sidebar.expander("📊 时间筛选", expanded=True):
     selected_month = st.selectbox("选择月份", range(1, 13), index=datetime.now().month - 1)
 
 st.sidebar.markdown("---")
+st.sidebar.markdown('---')
+
+with st.sidebar.expander("💰 预算设置", expanded=True):
+    budget_key = f"budget_{selected_year}_{selected_month}"
+    if budget_key not in st.session_state:
+        st.session_state[budget_key] = 3000.0  # Default budget
+    
+    budget = st.number_input(
+        "月度预算", 
+        min_value=0.0, 
+        value=st.session_state[budget_key], 
+        step=100.0, 
+        format="%.2f"
+    )
+    st.session_state[budget_key] = budget
+
+st.sidebar.markdown('---')
 st.sidebar.markdown("💡 提示：点击下方按钮添加新的消费记录")
 
 if st.sidebar.button("➕ 快速记账", use_container_width=True):
@@ -174,6 +191,45 @@ def show_overview():
             <div class="kpi-label">最大消费类别</div>
         </div>
         """, unsafe_allow_html=True)
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+    
+    # Budget Progress Bar
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("💰 预算进度")
+    
+    budget_key = f"budget_{selected_year}_{selected_month}"
+    budget = st.session_state.get(budget_key, 3000.0)
+    total_expense = summary['total']
+    
+    if budget > 0:
+        budget_percentage = min((total_expense / budget) * 100, 100)
+    else:
+        budget_percentage = 0
+    
+    # Determine color based on budget usage
+    if budget_percentage < 70:
+        progress_color = "#4CAF50"  # Green
+    elif budget_percentage < 90:
+        progress_color = "#FFC107"  # Yellow
+    else:
+        progress_color = "#F44336"  # Red
+    
+    # Custom progress bar with color
+    st.markdown(f"""
+    <div style="width: 100%; background-color: #e0e0e0; border-radius: 10px; height: 20px; overflow: hidden;">
+        <div style="width: {budget_percentage}%; background-color: {progress_color}; height: 100%; border-radius: 10px; transition: width 0.5s ease;"></div>
+    </div>
+    <div style="display: flex; justify-content: space-between; margin-top: 8px; font-size: 14px;">
+        <span>已用: {format_currency(total_expense)}</span>
+        <span>预算: {format_currency(budget)}</span>
+        <span style="font-weight: 600; color: {progress_color};">{budget_percentage:.1f}%</span>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    # Over-budget warning
+    if total_expense > budget:
+        st.error(f"⚠️ 已超支 {format_currency(total_expense - budget)}")
     
     st.markdown('</div>', unsafe_allow_html=True)
     
@@ -582,11 +638,12 @@ def show_details():
 def main():
     show_add_edit_modal()
     
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "🏠 消费概览",
         "📈 趋势分析",
         "🏗️ 结构分析",
         "📋 明细管理",
+        "📅 日历视图",
         "➕ 快速记账"
     ])
     
@@ -603,6 +660,9 @@ def main():
         show_details()
     
     with tab5:
+        show_calendar()
+    
+    with tab6:
         st.markdown('<div class="glass-card">', unsafe_allow_html=True)
         st.subheader("➕ 快速记账")
         
@@ -636,6 +696,115 @@ def main():
                     st.rerun()
         
         st.markdown('</div>', unsafe_allow_html=True)
+
+def show_calendar():
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("📅 日历视图")
+    
+    # Get available years
+    df = st.session_state.df
+    available_years = get_available_years(df)
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        cal_year = st.selectbox("选择年份", available_years, index=0)
+    with col2:
+        cal_month = st.selectbox("选择月份", range(1, 13), index=datetime.now().month - 1)
+    
+    # Prepare data for calendar heatmap
+    df = st.session_state.df.copy()
+    if not df.empty:
+        df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
+        df = df.dropna(subset=['日期'])
+        
+        # Filter data for selected month
+        mask = (df['日期'].dt.year == cal_year) & (df['日期'].dt.month == cal_month)
+        monthly_data = df[mask]
+        
+        if not monthly_data.empty:
+            # Group by date
+            daily_data = monthly_data.groupby('日期').agg({
+                '金额': 'sum',
+                '类别': 'count'
+            }).reset_index()
+            daily_data.columns = ['日期', '总金额', '笔数']
+            
+            # Create calendar heatmap
+            fig = px.density_heatmap(
+                daily_data,
+                x=daily_data['日期'].dt.day,
+                y=daily_data['日期'].dt.day_name(),
+                z='总金额',
+                color_continuous_scale='YlOrRd',
+                range_color=[0, daily_data['总金额'].max()],
+                labels={'x': '日期', 'y': '星期', 'z': '消费金额'},
+                template='plotly_white'
+            )
+            
+            # Customize hover info
+            fig.update_traces(
+                hovertemplate='日期: %{x}日<br>星期: %{y}<br>消费金额: ¥%{z:.2f}<br>笔数: %{customdata[0]}',
+                customdata=daily_data[['笔数']].values
+            )
+            
+            # Update layout
+            fig.update_layout(
+                plot_bgcolor='rgba(0,0,0,0)',
+                paper_bgcolor='rgba(0,0,0,0)',
+                font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+                xaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+                yaxis=dict(
+                    showgrid=True, 
+                    gridcolor='rgba(200,200,200,0.3)',
+                    categoryorder='array',
+                    categoryarray=['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+                    ticktext=['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+                )
+            )
+            
+            st.plotly_chart(fig, use_container_width=True)
+            
+            # Summary statistics
+            st.markdown('<div class="glass-card" style="margin-top: 1.5rem;">', unsafe_allow_html=True)
+            st.subheader("📊 本月统计")
+            
+            total_amount = daily_data['总金额'].sum()
+            total_count = daily_data['笔数'].sum()
+            avg_daily = total_amount / len(daily_data) if len(daily_data) > 0 else 0
+            
+            col_stats1, col_stats2, col_stats3 = st.columns(3)
+            
+            with col_stats1:
+                st.markdown(f"""
+                <div class="kpi-card">
+                    <div class="kpi-value">{format_currency(total_amount)}</div>
+                    <div class="kpi-label">本月总消费</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with col_stats2:
+                st.markdown(f"""
+                <div class="kpi-card">
+                    <div class="kpi-value">{total_count}</div>
+                    <div class="kpi-label">消费笔数</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with col_stats3:
+                st.markdown(f"""
+                <div class="kpi-card">
+                    <div class="kpi-value">{format_currency(avg_daily)}</div>
+                    <div class="kpi-label">日均消费</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            st.markdown('</div>', unsafe_allow_html=True)
+        else:
+            st.info(f"{cal_year}年{cal_month}月暂无消费记录")
+    else:
+        st.info("暂无消费记录，点击侧边栏的「快速记账」添加第一条记录吧！")
+    
+    st.markdown('</div>', unsafe_allow_html=True)
 
 if __name__ == "__main__":
     main()
