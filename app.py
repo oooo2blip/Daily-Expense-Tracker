@@ -1,0 +1,629 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from datetime import datetime, date
+from config import CATEGORIES, PAYMENT_METHODS, COLOR_MAP, CUSTOM_CSS
+from data import (
+    load_data, save_data, add_expense, update_expense, delete_expense,
+    get_monthly_summary, get_trend_data, get_category_trend, get_available_years
+)
+
+st.set_page_config(
+    page_title="每日消费记录分析",
+    page_icon="💰",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+
+if 'df' not in st.session_state:
+    st.session_state.df = load_data()
+if 'show_add_modal' not in st.session_state:
+    st.session_state.show_add_modal = False
+if 'editing_index' not in st.session_state:
+    st.session_state.editing_index = None
+
+st.sidebar.markdown('<div class="glass-sidebar">', unsafe_allow_html=True)
+st.sidebar.title("💰 消费记录分析")
+st.sidebar.markdown("---")
+
+with st.sidebar.expander("📊 时间筛选", expanded=True):
+    df = st.session_state.df
+    available_years = get_available_years(df)
+    selected_year = st.selectbox("选择年份", available_years, index=0)
+    selected_month = st.selectbox("选择月份", range(1, 13), index=datetime.now().month - 1)
+
+st.sidebar.markdown("---")
+st.sidebar.markdown("💡 提示：点击下方按钮添加新的消费记录")
+
+if st.sidebar.button("➕ 快速记账", use_container_width=True):
+    st.session_state.show_add_modal = True
+    st.session_state.editing_index = None
+
+st.sidebar.markdown('</div>', unsafe_allow_html=True)
+
+def format_currency(amount):
+    return f"¥ {amount:,.2f}"
+
+def show_add_edit_modal():
+    if st.session_state.show_add_modal:
+        is_editing = st.session_state.editing_index is not None
+        edit_data = None
+        
+        if is_editing:
+            idx = st.session_state.editing_index
+            if 0 <= idx < len(st.session_state.df):
+                edit_data = st.session_state.df.iloc[idx]
+        
+        with st.form("add_expense_form"):
+            st.markdown(f"### {'📝 编辑记录' if is_editing else '➕ 添加消费记录'}")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                if is_editing and edit_data is not None:
+                    default_date = edit_data['日期']
+                    if isinstance(default_date, pd.Timestamp):
+                        default_date = default_date.date()
+                    expense_date = st.date_input("日期", value=default_date)
+                else:
+                    expense_date = st.date_input("日期", value=date.today())
+            
+            with col2:
+                if is_editing and edit_data is not None:
+                    expense_category = st.selectbox("类别", CATEGORIES, index=CATEGORIES.index(edit_data['类别']) if edit_data['类别'] in CATEGORIES else 0)
+                else:
+                    expense_category = st.selectbox("类别", CATEGORIES)
+            
+            col3, col4 = st.columns(2)
+            
+            with col3:
+                if is_editing and edit_data is not None:
+                    expense_amount = st.number_input("金额", min_value=0.0, value=float(edit_data['金额']), step=0.01, format="%.2f")
+                else:
+                    expense_amount = st.number_input("金额", min_value=0.0, value=0.0, step=0.01, format="%.2f")
+            
+            with col4:
+                if is_editing and edit_data is not None:
+                    expense_payment = st.selectbox("支付方式", PAYMENT_METHODS, index=PAYMENT_METHODS.index(edit_data['支付方式']) if edit_data['支付方式'] in PAYMENT_METHODS else 0)
+                else:
+                    expense_payment = st.selectbox("支付方式", PAYMENT_METHODS)
+            
+            expense_note = st.text_area("备注", value=edit_data['备注'] if is_editing and edit_data is not None else "", placeholder="添加备注信息...")
+            
+            col_submit, col_cancel = st.columns([1, 1])
+            
+            with col_submit:
+                submitted = st.form_submit_button("💾 保存记录", use_container_width=True)
+            
+            with col_cancel:
+                cancel = st.form_submit_button("❌ 取消", use_container_width=True)
+            
+            if submitted:
+                if expense_amount <= 0:
+                    st.error("请输入有效金额！")
+                else:
+                    if is_editing:
+                        st.session_state.df = update_expense(
+                            st.session_state.editing_index,
+                            expense_date,
+                            expense_category,
+                            expense_amount,
+                            expense_note,
+                            expense_payment
+                        )
+                        st.success("记录更新成功！")
+                    else:
+                        st.session_state.df = add_expense(
+                            expense_date,
+                            expense_category,
+                            expense_amount,
+                            expense_note,
+                            expense_payment
+                        )
+                        st.success("记录添加成功！")
+                    st.session_state.show_add_modal = False
+                    st.session_state.editing_index = None
+                    st.rerun()
+            
+            if cancel:
+                st.session_state.show_add_modal = False
+                st.session_state.editing_index = None
+                st.rerun()
+
+def show_overview():
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("📊 消费概览")
+    
+    summary = get_monthly_summary(st.session_state.df, selected_year, selected_month)
+    
+    col1, col2, col3, col4 = st.columns(4)
+    
+    with col1:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-value">{format_currency(summary['total'])}</div>
+            <div class="kpi-label">本月总消费</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with col2:
+        daily_avg = summary['total'] / 30 if summary['total'] > 0 else 0
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-value">{format_currency(daily_avg)}</div>
+            <div class="kpi-label">日均消费</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with col3:
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-value">{summary['count']}</div>
+            <div class="kpi-label">消费笔数</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with col4:
+        max_category = summary['category_summary'].iloc[0]['类别'] if not summary['category_summary'].empty else "无数据"
+        st.markdown(f"""
+        <div class="kpi-card">
+            <div class="kpi-value">{max_category}</div>
+            <div class="kpi-label">最大消费类别</div>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+    
+    if not summary['daily_summary'].empty:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.subheader("📈 每日消费趋势")
+        
+        fig_daily = px.line(
+            summary['daily_summary'],
+            x='日期',
+            y='金额',
+            markers=True,
+            color_discrete_sequence=['#667eea'],
+            template='plotly_white'
+        )
+        
+        fig_daily.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            xaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+            yaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)', tickprefix='¥ ')
+        )
+        
+        st.plotly_chart(fig_daily, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    
+    if not summary['category_summary'].empty:
+        col_cat, col_pay = st.columns(2)
+        
+        with col_cat:
+            st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+            st.subheader("🏷️ 类别分布")
+            
+            fig_cat = px.pie(
+                summary['category_summary'],
+                values='金额',
+                names='类别',
+                color='类别',
+                color_discrete_map=COLOR_MAP,
+                hole=0.4,
+                template='plotly_white'
+            )
+            
+            fig_cat.update_traces(textposition='inside', textinfo='percent+label')
+            fig_cat.update_layout(
+                plot_bgcolor='rgba(0,0,0,0)',
+                paper_bgcolor='rgba(0,0,0,0)',
+                font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+                legend=dict(orientation="h", yanchor="bottom", y=-0.1, xanchor="center", x=0.5)
+            )
+            
+            st.plotly_chart(fig_cat, use_container_width=True)
+            st.markdown('</div>', unsafe_allow_html=True)
+        
+        with col_pay:
+            st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+            st.subheader("💳 支付方式分布")
+            
+            fig_pay = px.bar(
+                summary['payment_summary'],
+                x='支付方式',
+                y='金额',
+                color='支付方式',
+                color_discrete_sequence=px.colors.qualitative.Pastel,
+                template='plotly_white',
+                text_auto='.2s'
+            )
+            
+            fig_pay.update_layout(
+                plot_bgcolor='rgba(0,0,0,0)',
+                paper_bgcolor='rgba(0,0,0,0)',
+                font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+                xaxis=dict(showgrid=False),
+                yaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)', tickprefix='¥ '),
+                showlegend=False
+            )
+            
+            st.plotly_chart(fig_pay, use_container_width=True)
+            st.markdown('</div>', unsafe_allow_html=True)
+    
+    if not summary['category_summary'].empty:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.subheader("📋 类别详情")
+        
+        display_df = summary['category_summary'].copy()
+        display_df['金额'] = display_df['金额'].apply(lambda x: f"¥ {x:,.2f}")
+        display_df['占比'] = display_df['占比'].apply(lambda x: f"{x*100:.1f}%")
+        
+        st.dataframe(
+            display_df,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                '类别': st.column_config.TextColumn('类别', width='medium'),
+                '金额': st.column_config.TextColumn('金额', width='medium'),
+                '占比': st.column_config.TextColumn('占比', width='small')
+            }
+        )
+        st.markdown('</div>', unsafe_allow_html=True)
+
+def show_trend():
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("📈 消费趋势分析")
+    
+    trend_data = get_trend_data(st.session_state.df, months=12)
+    
+    if trend_data.empty:
+        st.info("暂无足够的数据进行趋势分析")
+        st.markdown('</div>', unsafe_allow_html=True)
+        return
+    
+    fig_trend = px.line(
+        trend_data,
+        x='年月',
+        y='金额',
+        markers=True,
+        color_discrete_sequence=['#667eea'],
+        template='plotly_white'
+    )
+    
+    fig_trend.update_layout(
+        plot_bgcolor='rgba(0,0,0,0)',
+        paper_bgcolor='rgba(0,0,0,0)',
+        font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+        xaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+        yaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)', tickprefix='¥ ')
+    )
+    
+    st.plotly_chart(fig_trend, use_container_width=True)
+    st.markdown('</div>', unsafe_allow_html=True)
+    
+    category_trend = get_category_trend(st.session_state.df)
+    
+    if not category_trend.empty:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.subheader("🏷️ 各类别消费趋势")
+        
+        fig_cat_trend = px.line(
+            category_trend,
+            x='年月',
+            y='金额',
+            color='类别',
+            color_discrete_map=COLOR_MAP,
+            markers=True,
+            template='plotly_white'
+        )
+        
+        fig_cat_trend.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            xaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+            yaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)', tickprefix='¥ '),
+            legend=dict(orientation="h", yanchor="bottom", y=-0.2, xanchor="center", x=0.5)
+        )
+        
+        st.plotly_chart(fig_cat_trend, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+        
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.subheader("📊 累计消费趋势（堆叠图）")
+        
+        fig_stack = px.area(
+            category_trend,
+            x='年月',
+            y='金额',
+            color='类别',
+            color_discrete_map=COLOR_MAP,
+            template='plotly_white'
+        )
+        
+        fig_stack.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            xaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+            yaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)', tickprefix='¥ '),
+            legend=dict(orientation="h", yanchor="bottom", y=-0.2, xanchor="center", x=0.5)
+        )
+        
+        st.plotly_chart(fig_stack, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+
+def show_structure():
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("🏗️ 消费结构分析")
+    
+    summary = get_monthly_summary(st.session_state.df, selected_year, selected_month)
+    
+    if summary['category_summary'].empty:
+        st.info("暂无数据")
+        st.markdown('</div>', unsafe_allow_html=True)
+        return
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.subheader("🍰 类别构成（环形图）")
+        
+        fig_donut = px.pie(
+            summary['category_summary'],
+            values='金额',
+            names='类别',
+            color='类别',
+            color_discrete_map=COLOR_MAP,
+            hole=0.5,
+            template='plotly_white'
+        )
+        
+        fig_donut.update_traces(textposition='outside', textinfo='label+percent')
+        fig_donut.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            showlegend=False
+        )
+        
+        st.plotly_chart(fig_donut, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    
+    with col2:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.subheader("📊 类别排名")
+        
+        ranked_df = summary['category_summary'].sort_values('金额', ascending=True)
+        
+        fig_rank = px.bar(
+            ranked_df,
+            y='类别',
+            x='金额',
+            color='类别',
+            color_discrete_map=COLOR_MAP,
+            orientation='h',
+            template='plotly_white',
+            text_auto='.2s'
+        )
+        
+        fig_rank.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            xaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)', tickprefix='¥ '),
+            yaxis=dict(showgrid=False),
+            showlegend=False
+        )
+        
+        st.plotly_chart(fig_rank, use_container_width=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("🎯 消费热力分布")
+    
+    df = st.session_state.df.copy()
+    if not df.empty:
+        df['星期'] = df['日期'].dt.day_name()
+        df['小时'] = df['日期'].dt.hour
+        
+        heatmap_data = df.groupby(['星期', '小时'])['金额'].sum().reset_index()
+        
+        week_order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+        week_cn = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+        
+        fig_heatmap = px.density_heatmap(
+            heatmap_data,
+            x='小时',
+            y='星期',
+            z='金额',
+            color_continuous_scale='RdBu_r',
+            template='plotly_white'
+        )
+        
+        fig_heatmap.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            yaxis=dict(categoryorder='array', categoryarray=week_order, ticktext=week_cn)
+        )
+        
+        st.plotly_chart(fig_heatmap, use_container_width=True)
+    else:
+        st.info("暂无足够的数据生成热力图")
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+
+def show_details():
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("📋 消费明细管理")
+    
+    df = st.session_state.df.copy()
+    
+    if df.empty:
+        st.info("暂无消费记录，点击侧边栏的「快速记账」添加第一条记录吧！")
+        st.markdown('</div>', unsafe_allow_html=True)
+        return
+    
+    df = df.sort_values('日期', ascending=False).reset_index(drop=True)
+    
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        filter_category = st.multiselect("筛选类别", CATEGORIES, default=[])
+    
+    with col2:
+        filter_payment = st.multiselect("筛选支付方式", PAYMENT_METHODS, default=[])
+    
+    with col3:
+        search_note = st.text_input("搜索备注", placeholder="输入关键词搜索...")
+    
+    if filter_category:
+        df = df[df['类别'].isin(filter_category)]
+    
+    if filter_payment:
+        df = df[df['支付方式'].isin(filter_payment)]
+    
+    if search_note:
+        df = df[df['备注'].str.contains(search_note, case=False, na=False)]
+    
+    display_df = df.copy()
+    display_df['日期'] = display_df['日期'].astype(str)
+    display_df['金额'] = display_df['金额'].apply(lambda x: f"¥ {x:,.2f}")
+    
+    st.markdown(f"共 **{len(display_df)}** 条记录")
+    
+    event = st.dataframe(
+        display_df,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            '日期': st.column_config.TextColumn('日期', width='small'),
+            '类别': st.column_config.TextColumn('类别', width='small'),
+            '金额': st.column_config.TextColumn('金额', width='small'),
+            '支付方式': st.column_config.TextColumn('支付方式', width='small'),
+            '备注': st.column_config.TextColumn('备注', width='medium')
+        },
+        selection_mode="single-row",
+        on_select="rerun"
+    )
+    
+    if event.selection.rows:
+        selected_idx = event.selection.rows[0]
+        original_idx = df.index[selected_idx]
+        
+        col_edit, col_delete = st.columns(2)
+        
+        with col_edit:
+            if st.button("✏️ 编辑此记录", use_container_width=True):
+                st.session_state.editing_index = original_idx
+                st.session_state.show_add_modal = True
+                st.rerun()
+        
+        with col_delete:
+            if st.button("🗑️ 删除此记录", use_container_width=True, type="secondary"):
+                st.session_state.df = delete_expense(original_idx)
+                st.success("记录已删除")
+                st.rerun()
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+    
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("📥 数据导出")
+    
+    col_export, col_import = st.columns(2)
+    
+    with col_export:
+        csv = df.to_csv(index=False, encoding='utf-8-sig')
+        st.download_button(
+            label="📥 导出为 CSV",
+            data=csv,
+            file_name=f"消费记录_{datetime.now().strftime('%Y%m%d')}.csv",
+            mime='text/csv',
+            use_container_width=True
+        )
+    
+    with col_import:
+        uploaded_file = st.file_uploader("📤 导入 CSV 文件", type=['csv'])
+        if uploaded_file is not None:
+            try:
+                imported_df = pd.read_csv(uploaded_file, parse_dates=['日期'])
+                required_cols = ['日期', '类别', '金额', '备注', '支付方式']
+                if all(col in imported_df.columns for col in required_cols):
+                    st.session_state.df = pd.concat([st.session_state.df, imported_df], ignore_index=True)
+                    save_data(st.session_state.df)
+                    st.success(f"成功导入 {len(imported_df)} 条记录")
+                    st.rerun()
+                else:
+                    st.error("CSV 文件格式不正确，缺少必要的列")
+            except Exception as e:
+                st.error(f"导入失败: {str(e)}")
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+
+def main():
+    show_add_edit_modal()
+    
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+        "🏠 消费概览",
+        "📈 趋势分析",
+        "🏗️ 结构分析",
+        "📋 明细管理",
+        "➕ 快速记账"
+    ])
+    
+    with tab1:
+        show_overview()
+    
+    with tab2:
+        show_trend()
+    
+    with tab3:
+        show_structure()
+    
+    with tab4:
+        show_details()
+    
+    with tab5:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.subheader("➕ 快速记账")
+        
+        with st.form("quick_add_form", clear_on_submit=True):
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                q_date = st.date_input("日期", value=date.today())
+                q_category = st.selectbox("类别", CATEGORIES, key='quick_category')
+            
+            with col2:
+                q_amount = st.number_input("金额", min_value=0.0, value=0.0, step=0.01, format="%.2f", key='quick_amount')
+                q_payment = st.selectbox("支付方式", PAYMENT_METHODS, key='quick_payment')
+            
+            q_note = st.text_input("备注", placeholder="添加备注（可选）", key='quick_note')
+            
+            submitted = st.form_submit_button("💾 保存记录", use_container_width=True)
+            
+            if submitted:
+                if q_amount <= 0:
+                    st.error("请输入有效金额！")
+                else:
+                    st.session_state.df = add_expense(
+                        q_date,
+                        q_category,
+                        q_amount,
+                        q_note,
+                        q_payment
+                    )
+                    st.success("记录添加成功！")
+                    st.rerun()
+        
+        st.markdown('</div>', unsafe_allow_html=True)
+
+if __name__ == "__main__":
+    main()
