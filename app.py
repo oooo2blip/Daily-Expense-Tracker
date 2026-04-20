@@ -6,7 +6,8 @@ from datetime import datetime, date
 from config import CATEGORIES, PAYMENT_METHODS, COLOR_MAP, CUSTOM_CSS
 from data import (
     load_data, save_data, add_expense, update_expense, delete_expense,
-    get_monthly_summary, get_trend_data, get_category_trend, get_available_years
+    get_monthly_summary, get_trend_data, get_category_trend, get_available_years,
+    load_budget, save_budget
 )
 
 st.set_page_config(
@@ -24,6 +25,8 @@ if 'show_add_modal' not in st.session_state:
     st.session_state.show_add_modal = False
 if 'editing_index' not in st.session_state:
     st.session_state.editing_index = None
+if 'budget_data' not in st.session_state:
+    st.session_state.budget_data = load_budget()
 
 st.sidebar.markdown('<div class="glass-sidebar">', unsafe_allow_html=True)
 st.sidebar.title("💰 消费记录分析")
@@ -40,17 +43,21 @@ st.sidebar.markdown('---')
 
 with st.sidebar.expander("💰 预算设置", expanded=True):
     budget_key = f"budget_{selected_year}_{selected_month}"
-    if budget_key not in st.session_state:
-        st.session_state[budget_key] = 3000.0  # Default budget
+    # 从本地加载预算，默认 3000
+    if budget_key not in st.session_state.budget_data:
+        st.session_state.budget_data[budget_key] = 3000.0
     
     budget = st.number_input(
         "月度预算", 
         min_value=0.0, 
-        value=st.session_state[budget_key], 
+        value=st.session_state.budget_data[budget_key], 
         step=100.0, 
         format="%.2f"
     )
-    st.session_state[budget_key] = budget
+    # 保存到 session_state 和本地文件
+    if budget != st.session_state.budget_data.get(budget_key):
+        st.session_state.budget_data[budget_key] = budget
+        save_budget(st.session_state.budget_data)
 
 st.sidebar.markdown('---')
 st.sidebar.markdown("💡 提示：点击下方按钮添加新的消费记录")
@@ -199,7 +206,7 @@ def show_overview():
     st.subheader("💰 预算进度")
     
     budget_key = f"budget_{selected_year}_{selected_month}"
-    budget = st.session_state.get(budget_key, 3000.0)
+    budget = st.session_state.budget_data.get(budget_key, 3000.0)
     total_expense = summary['total']
     
     if budget > 0:
@@ -749,57 +756,97 @@ def show_calendar():
         daily_data['日'] = daily_data['日期'].dt.day
         
         # Step 5: Extract week day in ISO format (1=Monday, 7=Sunday)
-        daily_data['星期'] = daily_data['日期'].dt.isocalendar().day
+        daily_data['星期'] = daily_data['日期'].dt.isocalendar()['day']
         
-        # Step 6: Create calendar heatmap
-        fig = px.density_heatmap(
-            daily_data,
-            x='日',
-            y='星期',
-            z='总金额',
-            color_continuous_scale='YlOrRd',
-            range_color=[0, daily_data['总金额'].max() if daily_data['总金额'].max() > 0 else 1],
-            labels={'x': '日期', 'y': '星期', 'z': '消费金额'},
-            template='plotly_white'
-        )
+        # Step 6: Create calendar heatmap using go.Heatmap for precise control
+        # Build 7x31 matrix (7 weekdays x 31 days max)
+        import numpy as np
         
-        # Customize hover info
-        fig.update_traces(
-            hovertemplate='日期: %{x}日<br>星期: %{y}<br>消费金额: ¥%{z:.2f}<br>笔数: %{customdata[0]}',
-            customdata=daily_data[['笔数']].values
-        )
+        # Initialize empty matrix
+        z_matrix = np.zeros((7, 31))
+        hover_text = [[f'日期: {d}日<br>星期: {w}<br>消费金额: ¥0.00<br>笔数: 0' 
+                       for d in range(1, 32)] for w in range(1, 8)]
         
-        # Step 7: Update layout - set x-axis range based on actual days of month
-        # and y-axis in fixed Monday to Sunday order
+        # Fill matrix with actual data
+        for _, row in daily_data.iterrows():
+            day = int(row['日']) - 1  # 0-indexed for matrix
+            weekday = int(row['星期']) - 1  # 0-indexed (0=Monday)
+            if 0 <= day < 31 and 0 <= weekday < 7:
+                z_matrix[weekday, day] = row['总金额']
+                hover_text[weekday][day] = (f'日期: {int(row["日"])}日<br>'
+                                           f'星期: {int(row["星期"])}<br>'
+                                           f'消费金额: ¥{row["总金额"]:.2f}<br>'
+                                           f'笔数: {int(row["笔数"])}')
+        
+        # Create heatmap with go.Heatmap for precise x/y control
+        fig = go.Figure(data=go.Heatmap(
+            z=z_matrix,
+            x=list(range(1, 32)),  # 1-31
+            y=list(range(1, 8)),   # 1-7 (Mon-Sun)
+            colorscale='YlOrRd',
+            showscale=True,
+            colorbar=dict(
+                title=dict(text='消费金额', side='right', font=dict(size=12)),
+                tickformat='¥,.0f'
+            ),
+            hoverinfo='text',
+            text=hover_text,
+            hoverongaps=False
+        ))
+        
+        # Step 7: Update layout - strict 1-31 dates and 1-7 weekdays
+        # Add grid lines as shapes for dashed effect
+        shapes = []
+        # Vertical lines (between days)
+        for i in range(1, 32):
+            shapes.append(dict(
+                type='line',
+                x0=i+0.5, x1=i+0.5,
+                y0=0.5, y1=7.5,
+                line=dict(color='rgba(100,100,100,0.2)', width=1, dash='dot')
+            ))
+        # Horizontal lines (between weekdays)
+        for i in range(1, 8):
+            shapes.append(dict(
+                type='line',
+                x0=0.5, x1=31.5,
+                y0=i+0.5, y1=i+0.5,
+                line=dict(color='rgba(100,100,100,0.2)', width=1, dash='dot')
+            ))
+        
         fig.update_layout(
             plot_bgcolor='rgba(0,0,0,0)',
             paper_bgcolor='rgba(0,0,0,0)',
             font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            shapes=shapes,
             xaxis=dict(
-                showgrid=True, 
-                gridcolor='rgba(200,200,200,0.3)',
+                title='日期',
+                showgrid=False, 
                 tickmode='linear',
                 tick0=1,
                 dtick=1,
-                range=[0.5, num_days + 0.5]
+                range=[0.5, 31.5],
+                fixedrange=True,
+                constrain='domain'
             ),
             yaxis=dict(
-                showgrid=True, 
-                gridcolor='rgba(200,200,200,0.3)',
-                tickmode='linear',
-                tick0=1,
-                dtick=1,
+                title='星期',
+                showgrid=False, 
+                tickmode='array',
+                tickvals=[1, 2, 3, 4, 5, 6, 7],
+                ticktext=['周一', '周二', '周三', '周四', '周五', '周六', '周日'],
                 range=[0.5, 7.5],
-                categoryorder='array',
-                categoryarray=[1, 2, 3, 4, 5, 6, 7]
-            )
+                fixedrange=True,
+                autorange='reversed'  # 周日在下方
+            ),
+            dragmode=False
         )
         
         st.plotly_chart(
             fig, 
             use_container_width=True,
             config={
-                'scrollZoom': False,
+                'staticPlot': True,
                 'displayModeBar': False
             }
         )

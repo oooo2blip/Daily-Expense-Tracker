@@ -4,10 +4,29 @@ from datetime import datetime
 from config import CATEGORIES, PAYMENT_METHODS
 
 DATA_FILE = 'data/expenses.csv'
+BUDGET_FILE = 'data/budget.json'
 
 def init_data_dir():
     if not os.path.exists('data'):
         os.makedirs('data')
+
+def load_budget():
+    """加载预算设置"""
+    import json
+    if os.path.exists(BUDGET_FILE):
+        try:
+            with open(BUDGET_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except:
+            return {}
+    return {}
+
+def save_budget(budget_dict):
+    """保存预算设置"""
+    import json
+    init_data_dir()
+    with open(BUDGET_FILE, 'w', encoding='utf-8') as f:
+        json.dump(budget_dict, f, ensure_ascii=False, indent=2)
 
 def load_data():
     init_data_dir()
