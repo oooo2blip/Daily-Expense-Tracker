@@ -43,7 +43,7 @@ st.sidebar.markdown('<div class="glass-sidebar">', unsafe_allow_html=True)
 st.sidebar.title("💰 消费记录分析")
 st.sidebar.markdown("---")
 
-# 账本管理
+# 账本管理 - 侧边栏只保留账本管理功能
 with st.sidebar.expander("📒 账本管理", expanded=True):
     # 加载账本列表
     ledgers = load_ledgers()
@@ -88,44 +88,27 @@ with st.sidebar.expander("📒 账本管理", expanded=True):
     # 导入账本按钮
     if st.button("📥 导入账本", use_container_width=True):
         st.session_state.show_import_ledger_modal = True
-
-st.sidebar.markdown("---")
-
-with st.sidebar.expander("📊 时间筛选", expanded=True):
-    df = st.session_state.df
-    available_years = get_available_years(df)
-    selected_year = st.selectbox("选择年份", available_years, index=0)
-    selected_month = st.selectbox("选择月份", range(1, 13), index=datetime.now().month - 1)
-
-st.sidebar.markdown("---")
-st.sidebar.markdown('---')
-
-with st.sidebar.expander("💰 预算设置", expanded=True):
-    budget_key = f"budget_{selected_year}_{selected_month}"
-    # 从本地加载预算，默认 3000
-    if budget_key not in st.session_state.budget_data:
-        st.session_state.budget_data[budget_key] = 3000.0
     
-    budget = st.number_input(
-        "月度预算", 
-        min_value=0.0, 
-        value=st.session_state.budget_data[budget_key], 
-        step=100.0, 
-        format="%.2f"
-    )
-    # 保存到 session_state 和本地文件
-    if budget != st.session_state.budget_data.get(budget_key):
-        st.session_state.budget_data[budget_key] = budget
-        save_budget(st.session_state.budget_data)
+    # 导出账本按钮
+    if st.button("📤 导出账本", use_container_width=True):
+        csv = st.session_state.df.to_csv(index=False, encoding='utf-8-sig')
+        st.download_button(
+            label="💾 下载当前账本",
+            data=csv,
+            file_name=f"{current_ledger_name}_{datetime.now().strftime('%Y%m%d')}.csv",
+            mime='text/csv',
+            use_container_width=True
+        )
+    
+    # 保存账本按钮
+    if st.button("💾 保存账本", use_container_width=True, type="primary"):
+        try:
+            save_data(st.session_state.df, st.session_state.current_ledger)
+            st.success("账本保存成功！")
+        except Exception as e:
+            st.error(f"保存失败：{str(e)}")
 
-st.sidebar.markdown('---')
-st.sidebar.markdown("💡 提示：点击下方按钮添加新的消费记录")
 
-if st.sidebar.button("➕ 快速记账", use_container_width=True):
-    st.session_state.show_add_modal = True
-    st.session_state.editing_index = None
-
-st.sidebar.markdown('</div>', unsafe_allow_html=True)
 
 def format_currency(amount):
     return f"¥ {amount:,.2f}"
@@ -315,6 +298,48 @@ def show_overview():
     st.markdown('<div class="glass-card">', unsafe_allow_html=True)
     st.subheader("📊 消费概览")
     
+    # 时间筛选和预算设置 - 放在主内容区顶部
+    col_time1, col_time2, col_budget = st.columns(3)
+    
+    # 使用 session_state 存储当前选择的年月
+    if 'selected_year' not in st.session_state:
+        st.session_state.selected_year = datetime.now().year
+    if 'selected_month' not in st.session_state:
+        st.session_state.selected_month = datetime.now().month
+    if 'selected_budget' not in st.session_state:
+        st.session_state.selected_budget = 3000.0
+    
+    with col_time1:
+        df = st.session_state.df
+        available_years = get_available_years(df)
+        selected_year = st.selectbox("选择年份", available_years, 
+                                     index=available_years.index(st.session_state.selected_year) if st.session_state.selected_year in available_years else 0,
+                                     key='overview_year')
+        st.session_state.selected_year = selected_year
+    
+    with col_time2:
+        selected_month = st.selectbox("选择月份", range(1, 13), 
+                                      index=st.session_state.selected_month - 1,
+                                      key='overview_month')
+        st.session_state.selected_month = selected_month
+    
+    with col_budget:
+        budget_key = f"budget_{selected_year}_{selected_month}"
+        if budget_key not in st.session_state.budget_data:
+            st.session_state.budget_data[budget_key] = 3000.0
+        
+        budget = st.number_input(
+            "月度预算", 
+            min_value=0.0, 
+            value=st.session_state.budget_data[budget_key], 
+            step=100.0, 
+            format="%.2f",
+            key='overview_budget'
+        )
+        if budget != st.session_state.budget_data.get(budget_key):
+            st.session_state.budget_data[budget_key] = budget
+            save_budget(st.session_state.budget_data)
+    
     summary = get_monthly_summary(st.session_state.df, selected_year, selected_month)
     
     col1, col2, col3, col4 = st.columns(4)
@@ -360,7 +385,7 @@ def show_overview():
     st.subheader("💰 预算进度")
     
     budget_key = f"budget_{selected_year}_{selected_month}"
-    budget = st.session_state.budget_data.get(budget_key, 3000.0)
+    budget = st.session_state.budget_data.get(budget_key, st.session_state.selected_budget)
     total_expense = summary['total']
     
     if budget > 0:
@@ -578,6 +603,22 @@ def show_trend():
 def show_structure():
     st.markdown('<div class="glass-card">', unsafe_allow_html=True)
     st.subheader("🏗️ 消费结构分析")
+    
+    # 时间筛选
+    col_time1, col_time2 = st.columns(2)
+    
+    with col_time1:
+        available_years = get_available_years(st.session_state.df)
+        selected_year = st.selectbox("选择年份", available_years, 
+                                     index=available_years.index(st.session_state.selected_year) if st.session_state.selected_year in available_years else 0,
+                                     key='structure_year')
+        st.session_state.selected_year = selected_year
+    
+    with col_time2:
+        selected_month = st.selectbox("选择月份", range(1, 13), 
+                                      index=st.session_state.selected_month - 1,
+                                      key='structure_month')
+        st.session_state.selected_month = selected_month
     
     summary = get_monthly_summary(st.session_state.df, selected_year, selected_month)
     
