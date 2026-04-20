@@ -430,10 +430,18 @@ def show_structure():
     
     df = st.session_state.df.copy()
     if not df.empty:
-        df['星期'] = df['日期'].dt.day_name()
-        df['小时'] = df['日期'].dt.hour
-        
-        heatmap_data = df.groupby(['星期', '小时'])['金额'].sum().reset_index()
+        df = df.dropna(subset=['日期'])
+        if not df.empty:
+            df['星期'] = df['日期'].dt.day_name()
+            df['小时'] = df['日期'].dt.hour
+            
+            heatmap_data = df.groupby(['星期', '小时'])['金额'].sum().reset_index()
+        else:
+            heatmap_data = pd.DataFrame()
+    else:
+        heatmap_data = pd.DataFrame()
+    
+    if not heatmap_data.empty:
         
         week_order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
         week_cn = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -554,6 +562,8 @@ def show_details():
         if uploaded_file is not None:
             try:
                 imported_df = pd.read_csv(uploaded_file, parse_dates=['日期'])
+                imported_df['日期'] = pd.to_datetime(imported_df['日期'], errors='coerce')
+                imported_df['金额'] = pd.to_numeric(imported_df['金额'], errors='coerce')
                 required_cols = ['日期', '类别', '金额', '备注', '支付方式']
                 if all(col in imported_df.columns for col in required_cols):
                     st.session_state.df = pd.concat([st.session_state.df, imported_df], ignore_index=True)
