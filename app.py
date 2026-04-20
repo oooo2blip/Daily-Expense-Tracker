@@ -250,6 +250,31 @@ def show_add_edit_modal():
                 else:
                     expense_payment = st.selectbox("支付方式", PAYMENT_METHODS)
             
+            # 币种选择
+            currency_options = ['cny', 'usd', 'eur', 'jpy']
+            if is_editing and edit_data is not None:
+                expense_currency = st.selectbox("币种", currency_options, index=currency_options.index(edit_data['币种']) if edit_data['币种'] in currency_options else 0)
+            else:
+                expense_currency = st.selectbox("币种", currency_options, index=0)
+            
+            # 消费地点
+            if is_editing and edit_data is not None:
+                expense_location = st.text_input("消费地点", value=edit_data['地点'] if '地点' in edit_data else "", placeholder="输入消费地点...")
+            else:
+                expense_location = st.text_input("消费地点", placeholder="输入消费地点...")
+            
+            # 消费评分
+            if is_editing and edit_data is not None:
+                expense_rating = st.slider("消费评分", min_value=0, max_value=5, value=int(edit_data['评分']) if '评分' in edit_data else 0, step=1)
+            else:
+                expense_rating = st.slider("消费评分", min_value=0, max_value=5, value=0, step=1)
+            
+            # 消费感受
+            if is_editing and edit_data is not None:
+                expense_feeling = st.text_area("消费感受", value=edit_data['感受'] if '感受' in edit_data else "", placeholder="记录消费满意度...")
+            else:
+                expense_feeling = st.text_area("消费感受", placeholder="记录消费满意度...")
+            
             expense_note = st.text_area("备注", value=edit_data['备注'] if is_editing and edit_data is not None else "", placeholder="添加备注信息...")
             
             col_submit, col_cancel = st.columns([1, 1])
@@ -272,6 +297,10 @@ def show_add_edit_modal():
                             expense_amount,
                             expense_note,
                             expense_payment,
+                            expense_currency,
+                            expense_location,
+                            expense_rating,
+                            expense_feeling,
                             st.session_state.current_ledger
                         )
                         st.success("记录更新成功！")
@@ -282,6 +311,10 @@ def show_add_edit_modal():
                             expense_amount,
                             expense_note,
                             expense_payment,
+                            expense_currency,
+                            expense_location,
+                            expense_rating,
+                            expense_feeling,
                             st.session_state.current_ledger
                         )
                         st.success("记录添加成功！")
@@ -416,6 +449,63 @@ def show_overview():
     # Over-budget warning
     if total_expense > budget:
         st.error(f"⚠️ 已超支 {format_currency(total_expense - budget)}")
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+    
+    # Category Budget Setup
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.subheader("🏷️ 类别预算设置")
+    
+    if not summary['category_summary'].empty:
+        for _, row in summary['category_summary'].iterrows():
+            category = row['类别']
+            category_expense = row['金额']
+            category_budget_key = f"budget_{selected_year}_{selected_month}_{category}"
+            category_budget = st.session_state.budget_data.get(category_budget_key, 0.0)
+            
+            col1, col2, col3 = st.columns([2, 2, 1])
+            with col1:
+                st.write(f"**{category}**")
+            with col2:
+                new_budget = st.number_input(
+                    f"{category} 预算",
+                    min_value=0.0,
+                    value=category_budget,
+                    step=100.0,
+                    format="%.2f",
+                    key=f"category_budget_{category}"
+                )
+                if new_budget != category_budget:
+                    st.session_state.budget_data[category_budget_key] = new_budget
+                    save_budget(st.session_state.budget_data)
+            with col3:
+                if category_budget > 0:
+                    category_percentage = min((category_expense / category_budget) * 100, 100)
+                    if category_percentage < 70:
+                        cat_color = "#4CAF50"
+                    elif category_percentage < 90:
+                        cat_color = "#FFC107"
+                    else:
+                        cat_color = "#F44336"
+                    st.markdown(f"""
+                    <div style="display: flex; flex-direction: column; align-items: flex-end; justify-content: center; height: 100%;">
+                        <span style="font-size: 12px; color: {cat_color}; font-weight: 600;">{category_percentage:.1f}%</span>
+                        <span style="font-size: 12px;">{format_currency(category_expense)}/{format_currency(category_budget)}</span>
+                    </div>
+                    """, unsafe_allow_html=True)
+                else:
+                    st.markdown(f"""
+                    <div style="display: flex; flex-direction: column; align-items: flex-end; justify-content: center; height: 100%;">
+                        <span style="font-size: 12px;">未设置预算</span>
+                        <span style="font-size: 12px;">{format_currency(category_expense)}</span>
+                    </div>
+                    """, unsafe_allow_html=True)
+            
+            # Category over-budget warning
+            if category_budget > 0 and category_expense > category_budget:
+                st.error(f"⚠️ {category} 已超支 {format_currency(category_expense - category_budget)}")
+    else:
+        st.info("暂无消费记录，无法显示类别预算")
     
     st.markdown('</div>', unsafe_allow_html=True)
     
@@ -775,7 +865,11 @@ def show_details():
             '日期': st.column_config.TextColumn('日期', width='small'),
             '类别': st.column_config.TextColumn('类别', width='small'),
             '金额': st.column_config.TextColumn('金额', width='small'),
+            '币种': st.column_config.TextColumn('币种', width='small'),
             '支付方式': st.column_config.TextColumn('支付方式', width='small'),
+            '地点': st.column_config.TextColumn('地点', width='small'),
+            '评分': st.column_config.NumberColumn('评分', width='small'),
+            '感受': st.column_config.TextColumn('感受', width='medium'),
             '备注': st.column_config.TextColumn('备注', width='medium')
         },
         selection_mode="single-row",
@@ -826,6 +920,18 @@ def show_details():
                 imported_df['金额'] = pd.to_numeric(imported_df['金额'], errors='coerce')
                 required_cols = ['日期', '类别', '金额', '备注', '支付方式']
                 if all(col in imported_df.columns for col in required_cols):
+                    # 确保币种列存在，默认值为'cny'
+                    if '币种' not in imported_df.columns:
+                        imported_df['币种'] = 'cny'
+                    # 确保地点列存在，默认值为空字符串
+                    if '地点' not in imported_df.columns:
+                        imported_df['地点'] = ''
+                    # 确保评分列存在，默认值为0
+                    if '评分' not in imported_df.columns:
+                        imported_df['评分'] = 0
+                    # 确保感受列存在，默认值为空字符串
+                    if '感受' not in imported_df.columns:
+                        imported_df['感受'] = ''
                     st.session_state.df = pd.concat([st.session_state.df, imported_df], ignore_index=True)
                     save_data(st.session_state.df, st.session_state.current_ledger)
                     st.success(f"成功导入 {len(imported_df)} 条记录")
@@ -885,6 +991,19 @@ def main():
                 q_amount = st.number_input("金额", min_value=0.0, value=0.0, step=0.01, format="%.2f", key='quick_amount')
                 q_payment = st.selectbox("支付方式", PAYMENT_METHODS, key='quick_payment')
             
+            # 币种选择
+            currency_options = ['cny', 'usd', 'eur', 'jpy']
+            q_currency = st.selectbox("币种", currency_options, index=0, key='quick_currency')
+            
+            # 消费地点
+            q_location = st.text_input("消费地点", placeholder="输入消费地点（可选）", key='quick_location')
+            
+            # 消费评分
+            q_rating = st.slider("消费评分", min_value=0, max_value=5, value=0, step=1, key='quick_rating')
+            
+            # 消费感受
+            q_feeling = st.text_area("消费感受", placeholder="记录消费满意度（可选）", key='quick_feeling')
+            
             q_note = st.text_input("备注", placeholder="添加备注（可选）", key='quick_note')
             
             submitted = st.form_submit_button("💾 保存记录", use_container_width=True)
@@ -899,6 +1018,10 @@ def main():
                         q_amount,
                         q_note,
                         q_payment,
+                        q_currency,
+                        q_location,
+                        q_rating,
+                        q_feeling,
                         st.session_state.current_ledger
                     )
                     st.success("记录添加成功！")

@@ -84,7 +84,7 @@ def create_ledger(name):
     ledger_file = get_ledger_file(ledger_id)
     init_data_dir()
     # 创建空的CSV文件
-    df = pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式'])
+    df = pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式', '币种', '地点', '评分', '感受'])
     df.to_csv(ledger_file, index=False, encoding='utf-8-sig')
     return new_ledger
 
@@ -140,10 +140,22 @@ def load_data(ledger_id=DEFAULT_LEDGER_ID):
             df = pd.read_csv(ledger_file, parse_dates=['日期'])
             df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
             df['金额'] = pd.to_numeric(df['金额'], errors='coerce')
+            # 确保币种列存在，默认值为'cny'
+            if '币种' not in df.columns:
+                df['币种'] = 'cny'
+            # 确保地点列存在，默认值为空字符串
+            if '地点' not in df.columns:
+                df['地点'] = ''
+            # 确保评分列存在，默认值为0
+            if '评分' not in df.columns:
+                df['评分'] = 0
+            # 确保感受列存在，默认值为空字符串
+            if '感受' not in df.columns:
+                df['感受'] = ''
             return df
         except Exception as e:
-            return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式'])
-    return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式'])
+            return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式', '币种', '地点', '评分', '感受'])
+    return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式', '币种', '地点', '评分', '感受'])
 
 def save_data(df, ledger_id=DEFAULT_LEDGER_ID):
     """保存指定账本的数据"""
@@ -151,7 +163,7 @@ def save_data(df, ledger_id=DEFAULT_LEDGER_ID):
     ledger_file = get_ledger_file(ledger_id)
     df.to_csv(ledger_file, index=False, encoding='utf-8-sig')
 
-def add_expense(date, category, amount, note, payment_method, ledger_id=DEFAULT_LEDGER_ID):
+def add_expense(date, category, amount, note, payment_method, currency='cny', location='', rating=0, feeling='', ledger_id=DEFAULT_LEDGER_ID):
     """添加消费记录到指定账本"""
     df = load_data(ledger_id)
     new_expense = pd.DataFrame({
@@ -159,13 +171,17 @@ def add_expense(date, category, amount, note, payment_method, ledger_id=DEFAULT_
         '类别': [category],
         '金额': [float(amount)],
         '备注': [note if note else ''],
-        '支付方式': [payment_method]
+        '支付方式': [payment_method],
+        '币种': [currency],
+        '地点': [location if location else ''],
+        '评分': [int(rating)],
+        '感受': [feeling if feeling else '']
     })
     df = pd.concat([df, new_expense], ignore_index=True)
     save_data(df, ledger_id)
     return df
 
-def update_expense(index, date, category, amount, note, payment_method, ledger_id=DEFAULT_LEDGER_ID):
+def update_expense(index, date, category, amount, note, payment_method, currency='cny', location='', rating=0, feeling='', ledger_id=DEFAULT_LEDGER_ID):
     """更新指定账本的消费记录"""
     df = load_data(ledger_id)
     if 0 <= index < len(df):
@@ -174,6 +190,10 @@ def update_expense(index, date, category, amount, note, payment_method, ledger_i
         df.loc[index, '金额'] = float(amount)
         df.loc[index, '备注'] = note if note else ''
         df.loc[index, '支付方式'] = payment_method
+        df.loc[index, '币种'] = currency
+        df.loc[index, '地点'] = location if location else ''
+        df.loc[index, '评分'] = int(rating)
+        df.loc[index, '感受'] = feeling if feeling else ''
         save_data(df, ledger_id)
     return df
 
@@ -193,6 +213,18 @@ def import_ledger_data(csv_file, ledger_id):
         imported_df['金额'] = pd.to_numeric(imported_df['金额'], errors='coerce')
         required_cols = ['日期', '类别', '金额', '备注', '支付方式']
         if all(col in imported_df.columns for col in required_cols):
+            # 确保币种列存在，默认值为'cny'
+            if '币种' not in imported_df.columns:
+                imported_df['币种'] = 'cny'
+            # 确保地点列存在，默认值为空字符串
+            if '地点' not in imported_df.columns:
+                imported_df['地点'] = ''
+            # 确保评分列存在，默认值为0
+            if '评分' not in imported_df.columns:
+                imported_df['评分'] = 0
+            # 确保感受列存在，默认值为空字符串
+            if '感受' not in imported_df.columns:
+                imported_df['感受'] = ''
             # 加载现有数据
             existing_df = load_data(ledger_id)
             # 合并数据
