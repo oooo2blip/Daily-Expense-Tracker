@@ -7,7 +7,9 @@ from config import CATEGORIES, PAYMENT_METHODS, COLOR_MAP, CUSTOM_CSS
 from data import (
     load_data, save_data, add_expense, update_expense, delete_expense,
     get_monthly_summary, get_trend_data, get_category_trend, get_available_years,
-    load_budget, save_budget
+    load_budget, save_budget,
+    load_ledgers, create_ledger, delete_ledger, get_ledger_name, import_ledger_data,
+    DEFAULT_LEDGER_ID
 )
 
 st.set_page_config(
@@ -19,8 +21,14 @@ st.set_page_config(
 
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
+if 'current_ledger' not in st.session_state:
+    st.session_state.current_ledger = DEFAULT_LEDGER_ID
+if 'show_add_ledger_modal' not in st.session_state:
+    st.session_state.show_add_ledger_modal = False
+if 'show_import_ledger_modal' not in st.session_state:
+    st.session_state.show_import_ledger_modal = False
 if 'df' not in st.session_state:
-    st.session_state.df = load_data()
+    st.session_state.df = load_data(st.session_state.current_ledger)
 if 'show_add_modal' not in st.session_state:
     st.session_state.show_add_modal = False
 if 'editing_index' not in st.session_state:
@@ -30,6 +38,54 @@ if 'budget_data' not in st.session_state:
 
 st.sidebar.markdown('<div class="glass-sidebar">', unsafe_allow_html=True)
 st.sidebar.title("💰 消费记录分析")
+st.sidebar.markdown("---")
+
+# 账本管理
+with st.sidebar.expander("📒 账本管理", expanded=True):
+    # 加载账本列表
+    ledgers = load_ledgers()
+    ledger_options = {ledger['name']: ledger['id'] for ledger in ledgers}
+    
+    # 下拉选择当前账本
+    selected_ledger_name = st.selectbox(
+        "选择账本",
+        options=list(ledger_options.keys()),
+        index=list(ledger_options.values()).index(st.session_state.current_ledger)
+    )
+    
+    # 如果选择了不同的账本，更新当前账本并重新加载数据
+    if ledger_options[selected_ledger_name] != st.session_state.current_ledger:
+        st.session_state.current_ledger = ledger_options[selected_ledger_name]
+        st.session_state.df = load_data(st.session_state.current_ledger)
+        st.rerun()
+    
+    # 显示当前账本名称
+    current_ledger_name = get_ledger_name(st.session_state.current_ledger)
+    st.markdown(f"**当前账本：** {current_ledger_name}")
+    
+    # 新建账本按钮
+    if st.button("➕ 新建账本", use_container_width=True):
+        st.session_state.show_add_ledger_modal = True
+    
+    # 删除账本按钮（默认账本不可删）
+    if st.session_state.current_ledger != DEFAULT_LEDGER_ID:
+        if st.button("🗑️ 删除账本", use_container_width=True, type="secondary"):
+            if st.session_state.current_ledger != DEFAULT_LEDGER_ID:
+                if st.confirm(f"确定要删除账本 '{current_ledger_name}' 吗？此操作不可恢复。"):
+                    try:
+                        delete_ledger(st.session_state.current_ledger)
+                        # 切换到默认账本
+                        st.session_state.current_ledger = DEFAULT_LEDGER_ID
+                        st.session_state.df = load_data(st.session_state.current_ledger)
+                        st.success("账本删除成功")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"删除失败：{str(e)}")
+    
+    # 导入账本按钮
+    if st.button("📥 导入账本", use_container_width=True):
+        st.session_state.show_import_ledger_modal = True
+
 st.sidebar.markdown("---")
 
 with st.sidebar.expander("📊 时间筛选", expanded=True):
@@ -70,6 +126,99 @@ st.sidebar.markdown('</div>', unsafe_allow_html=True)
 
 def format_currency(amount):
     return f"¥ {amount:,.2f}"
+
+def show_add_ledger_modal():
+    if st.session_state.show_add_ledger_modal:
+        with st.form("add_ledger_form"):
+            st.markdown("### ➕ 新建账本")
+            ledger_name = st.text_input("账本名称", placeholder="请输入账本名称")
+            
+            col_submit, col_cancel = st.columns([1, 1])
+            
+            with col_submit:
+                submitted = st.form_submit_button("💾 创建", use_container_width=True)
+            
+            with col_cancel:
+                cancel = st.form_submit_button("❌ 取消", use_container_width=True)
+            
+            if submitted:
+                if not ledger_name:
+                    st.error("请输入账本名称！")
+                else:
+                    try:
+                        new_ledger = create_ledger(ledger_name)
+                        # 切换到新创建的账本
+                        st.session_state.current_ledger = new_ledger['id']
+                        st.session_state.df = load_data(st.session_state.current_ledger)
+                        st.success(f"账本 '{ledger_name}' 创建成功！")
+                        st.session_state.show_add_ledger_modal = False
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"创建失败：{str(e)}")
+            
+            if cancel:
+                st.session_state.show_add_ledger_modal = False
+                st.rerun()
+
+
+def show_import_ledger_modal():
+    if st.session_state.show_import_ledger_modal:
+        with st.form("import_ledger_form"):
+            st.markdown("### 📥 导入账本")
+            
+            # 选择本地 CSV 文件
+            uploaded_file = st.file_uploader("选择 CSV 文件", type=['csv'])
+            
+            # 选择或创建账本
+            ledgers = load_ledgers()
+            ledger_options = {ledger['name']: ledger['id'] for ledger in ledgers}
+            selected_ledger_name = st.selectbox(
+                "选择目标账本",
+                options=list(ledger_options.keys()) + ["新建账本"],
+                index=0
+            )
+            
+            if selected_ledger_name == "新建账本":
+                new_ledger_name = st.text_input("新账本名称", placeholder="请输入新账本名称")
+            
+            col_submit, col_cancel = st.columns([1, 1])
+            
+            with col_submit:
+                submitted = st.form_submit_button("💾 导入", use_container_width=True)
+            
+            with col_cancel:
+                cancel = st.form_submit_button("❌ 取消", use_container_width=True)
+            
+            if submitted:
+                if not uploaded_file:
+                    st.error("请选择 CSV 文件！")
+                else:
+                    try:
+                        if selected_ledger_name == "新建账本":
+                            if not new_ledger_name:
+                                st.error("请输入新账本名称！")
+                            else:
+                                # 创建新账本
+                                new_ledger = create_ledger(new_ledger_name)
+                                ledger_id = new_ledger['id']
+                        else:
+                            ledger_id = ledger_options[selected_ledger_name]
+                        
+                        # 导入数据
+                        imported_count = import_ledger_data(uploaded_file, ledger_id)
+                        # 切换到导入的账本
+                        st.session_state.current_ledger = ledger_id
+                        st.session_state.df = load_data(st.session_state.current_ledger)
+                        st.success(f"成功导入 {imported_count} 条记录到账本 '{get_ledger_name(ledger_id)}'！")
+                        st.session_state.show_import_ledger_modal = False
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"导入失败：{str(e)}")
+            
+            if cancel:
+                st.session_state.show_import_ledger_modal = False
+                st.rerun()
+
 
 def show_add_edit_modal():
     if st.session_state.show_add_modal:
@@ -136,7 +285,8 @@ def show_add_edit_modal():
                             expense_category,
                             expense_amount,
                             expense_note,
-                            expense_payment
+                            expense_payment,
+                            st.session_state.current_ledger
                         )
                         st.success("记录更新成功！")
                     else:
@@ -145,7 +295,8 @@ def show_add_edit_modal():
                             expense_category,
                             expense_amount,
                             expense_note,
-                            expense_payment
+                            expense_payment,
+                            st.session_state.current_ledger
                         )
                         st.success("记录添加成功！")
                     st.session_state.show_add_modal = False
@@ -601,7 +752,7 @@ def show_details():
         
         with col_delete:
             if st.button("🗑️ 删除此记录", use_container_width=True, type="secondary"):
-                st.session_state.df = delete_expense(original_idx)
+                st.session_state.df = delete_expense(original_idx, st.session_state.current_ledger)
                 st.success("记录已删除")
                 st.rerun()
     
@@ -632,7 +783,7 @@ def show_details():
                 required_cols = ['日期', '类别', '金额', '备注', '支付方式']
                 if all(col in imported_df.columns for col in required_cols):
                     st.session_state.df = pd.concat([st.session_state.df, imported_df], ignore_index=True)
-                    save_data(st.session_state.df)
+                    save_data(st.session_state.df, st.session_state.current_ledger)
                     st.success(f"成功导入 {len(imported_df)} 条记录")
                     st.rerun()
                 else:
@@ -643,7 +794,13 @@ def show_details():
     st.markdown('</div>', unsafe_allow_html=True)
 
 def main():
+    show_add_ledger_modal()
+    show_import_ledger_modal()
     show_add_edit_modal()
+    
+    # 在网页顶部显示当前账本名称
+    current_ledger_name = get_ledger_name(st.session_state.current_ledger)
+    st.markdown(f"### 当前账本： {current_ledger_name}")
     
     tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "🏠 消费概览",
@@ -697,7 +854,8 @@ def main():
                         q_category,
                         q_amount,
                         q_note,
-                        q_payment
+                        q_payment,
+                        st.session_state.current_ledger
                     )
                     st.success("记录添加成功！")
                     st.rerun()

@@ -1,18 +1,111 @@
 import pandas as pd
 import os
+import json
 from datetime import datetime
 from config import CATEGORIES, PAYMENT_METHODS
 
 DATA_FILE = 'data/expenses.csv'
 BUDGET_FILE = 'data/budget.json'
+LEDGERS_FILE = 'data/ledgers.json'
+DEFAULT_LEDGER_ID = 'default'
+DEFAULT_LEDGER_NAME = '默认账本'
 
 def init_data_dir():
     if not os.path.exists('data'):
         os.makedirs('data')
 
+def init_ledgers():
+    """初始化账本列表，确保默认账本存在"""
+    init_data_dir()
+    if not os.path.exists(LEDGERS_FILE):
+        default_ledger = {
+            'id': DEFAULT_LEDGER_ID,
+            'name': DEFAULT_LEDGER_NAME,
+            'created_at': datetime.now().isoformat()
+        }
+        with open(LEDGERS_FILE, 'w', encoding='utf-8') as f:
+            json.dump([default_ledger], f, ensure_ascii=False, indent=2)
+    else:
+        # 检查默认账本是否存在
+        ledgers = load_ledgers()
+        default_exists = any(ledger['id'] == DEFAULT_LEDGER_ID for ledger in ledgers)
+        if not default_exists:
+            default_ledger = {
+                'id': DEFAULT_LEDGER_ID,
+                'name': DEFAULT_LEDGER_NAME,
+                'created_at': datetime.now().isoformat()
+            }
+            ledgers.insert(0, default_ledger)
+            save_ledgers(ledgers)
+
+
+def load_ledgers():
+    """加载账本列表"""
+    init_ledgers()
+    try:
+        with open(LEDGERS_FILE, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception as e:
+        return []
+
+
+def save_ledgers(ledgers):
+    """保存账本列表"""
+    init_data_dir()
+    with open(LEDGERS_FILE, 'w', encoding='utf-8') as f:
+        json.dump(ledgers, f, ensure_ascii=False, indent=2)
+
+
+def create_ledger(name):
+    """创建新账本"""
+    ledgers = load_ledgers()
+    # 生成唯一的账本ID
+    import uuid
+    ledger_id = str(uuid.uuid4())[:8]
+    new_ledger = {
+        'id': ledger_id,
+        'name': name,
+        'created_at': datetime.now().isoformat()
+    }
+    ledgers.append(new_ledger)
+    save_ledgers(ledgers)
+    # 创建对应的CSV文件
+    ledger_file = get_ledger_file(ledger_id)
+    init_data_dir()
+    # 创建空的CSV文件
+    df = pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式'])
+    df.to_csv(ledger_file, index=False, encoding='utf-8-sig')
+    return new_ledger
+
+
+def delete_ledger(ledger_id):
+    """删除账本"""
+    if ledger_id == DEFAULT_LEDGER_ID:
+        raise Exception('默认账本不可删除')
+    ledgers = load_ledgers()
+    ledgers = [ledger for ledger in ledgers if ledger['id'] != ledger_id]
+    save_ledgers(ledgers)
+    # 删除对应的CSV文件
+    ledger_file = get_ledger_file(ledger_id)
+    if os.path.exists(ledger_file):
+        os.remove(ledger_file)
+
+
+def get_ledger_file(ledger_id):
+    """获取账本对应的CSV文件路径"""
+    return f'data/ledger_{ledger_id}.csv'
+
+
+def get_ledger_name(ledger_id):
+    """根据账本ID获取账本名称"""
+    ledgers = load_ledgers()
+    for ledger in ledgers:
+        if ledger['id'] == ledger_id:
+            return ledger['name']
+    return DEFAULT_LEDGER_NAME
+
 def load_budget():
     """加载预算设置"""
-    import json
     if os.path.exists(BUDGET_FILE):
         try:
             with open(BUDGET_FILE, 'r', encoding='utf-8') as f:
@@ -23,16 +116,17 @@ def load_budget():
 
 def save_budget(budget_dict):
     """保存预算设置"""
-    import json
     init_data_dir()
     with open(BUDGET_FILE, 'w', encoding='utf-8') as f:
         json.dump(budget_dict, f, ensure_ascii=False, indent=2)
 
-def load_data():
+def load_data(ledger_id=DEFAULT_LEDGER_ID):
+    """加载指定账本的数据"""
     init_data_dir()
-    if os.path.exists(DATA_FILE):
+    ledger_file = get_ledger_file(ledger_id)
+    if os.path.exists(ledger_file):
         try:
-            df = pd.read_csv(DATA_FILE, parse_dates=['日期'])
+            df = pd.read_csv(ledger_file, parse_dates=['日期'])
             df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
             df['金额'] = pd.to_numeric(df['金额'], errors='coerce')
             return df
@@ -40,12 +134,15 @@ def load_data():
             return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式'])
     return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式'])
 
-def save_data(df):
+def save_data(df, ledger_id=DEFAULT_LEDGER_ID):
+    """保存指定账本的数据"""
     init_data_dir()
-    df.to_csv(DATA_FILE, index=False, encoding='utf-8-sig')
+    ledger_file = get_ledger_file(ledger_id)
+    df.to_csv(ledger_file, index=False, encoding='utf-8-sig')
 
-def add_expense(date, category, amount, note, payment_method):
-    df = load_data()
+def add_expense(date, category, amount, note, payment_method, ledger_id=DEFAULT_LEDGER_ID):
+    """添加消费记录到指定账本"""
+    df = load_data(ledger_id)
     new_expense = pd.DataFrame({
         '日期': [date],
         '类别': [category],
@@ -54,26 +151,48 @@ def add_expense(date, category, amount, note, payment_method):
         '支付方式': [payment_method]
     })
     df = pd.concat([df, new_expense], ignore_index=True)
-    save_data(df)
+    save_data(df, ledger_id)
     return df
 
-def update_expense(index, date, category, amount, note, payment_method):
-    df = load_data()
+def update_expense(index, date, category, amount, note, payment_method, ledger_id=DEFAULT_LEDGER_ID):
+    """更新指定账本的消费记录"""
+    df = load_data(ledger_id)
     if 0 <= index < len(df):
         df.loc[index, '日期'] = date
         df.loc[index, '类别'] = category
         df.loc[index, '金额'] = float(amount)
         df.loc[index, '备注'] = note if note else ''
         df.loc[index, '支付方式'] = payment_method
-        save_data(df)
+        save_data(df, ledger_id)
     return df
 
-def delete_expense(index):
-    df = load_data()
+def delete_expense(index, ledger_id=DEFAULT_LEDGER_ID):
+    """删除指定账本的消费记录"""
+    df = load_data(ledger_id)
     if 0 <= index < len(df):
         df = df.drop(index).reset_index(drop=True)
-        save_data(df)
+        save_data(df, ledger_id)
     return df
+
+def import_ledger_data(csv_file, ledger_id):
+    """导入数据到指定账本"""
+    try:
+        imported_df = pd.read_csv(csv_file, parse_dates=['日期'])
+        imported_df['日期'] = pd.to_datetime(imported_df['日期'], errors='coerce')
+        imported_df['金额'] = pd.to_numeric(imported_df['金额'], errors='coerce')
+        required_cols = ['日期', '类别', '金额', '备注', '支付方式']
+        if all(col in imported_df.columns for col in required_cols):
+            # 加载现有数据
+            existing_df = load_data(ledger_id)
+            # 合并数据
+            combined_df = pd.concat([existing_df, imported_df], ignore_index=True)
+            # 保存合并后的数据
+            save_data(combined_df, ledger_id)
+            return len(imported_df)
+        else:
+            raise Exception('CSV 文件格式不正确，缺少必要的列')
+    except Exception as e:
+        raise e
 
 def get_monthly_summary(df, year, month):
     if df.empty:
