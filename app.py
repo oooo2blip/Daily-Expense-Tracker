@@ -714,6 +714,7 @@ def show_calendar():
     # Prepare data for calendar heatmap
     df = st.session_state.df.copy()
     if not df.empty:
+        # Ensure date column is datetime type
         df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
         df = df.dropna(subset=['日期'])
         
@@ -741,10 +742,16 @@ def show_calendar():
             # Add day of week (1-7, where 1=Monday, 7=Sunday)
             daily_data['星期'] = daily_data['日期'].dt.dayofweek + 1
             
+            # Extract day of month (1-31)
+            daily_data['日'] = daily_data['日期'].dt.day
+            
+            # Filter out any days outside 1-31 range (safety check)
+            daily_data = daily_data[(daily_data['日'] >= 1) & (daily_data['日'] <= 31)]
+            
             # Create calendar heatmap
             fig = px.density_heatmap(
                 daily_data,
-                x=daily_data['日期'].dt.day,
+                x='日',
                 y='星期',
                 z='总金额',
                 color_continuous_scale='YlOrRd',
