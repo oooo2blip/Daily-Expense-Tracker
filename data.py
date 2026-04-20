@@ -163,7 +163,9 @@ def save_data(df, ledger_id=DEFAULT_LEDGER_ID):
     ledger_file = get_ledger_file(ledger_id)
     df.to_csv(ledger_file, index=False, encoding='utf-8-sig')
 
-def add_expense(date, category, amount, currency, payment_method, location, rating, feeling, note, ledger_id=DEFAULT_LEDGER_ID):
+def add_expense(date, category, amount, note='', payment_method='其他',
+                ledger_id=DEFAULT_LEDGER_ID, currency='CNY', location='',
+                rating=3, feeling=''):
     """添加消费记录到指定账本"""
     df = load_data(ledger_id)
     new_expense = pd.DataFrame({
@@ -181,7 +183,9 @@ def add_expense(date, category, amount, currency, payment_method, location, rati
     save_data(df, ledger_id)
     return df
 
-def update_expense(index, date, category, amount, currency, payment_method, location, rating, feeling, note, ledger_id=DEFAULT_LEDGER_ID):
+def update_expense(index, date, category, amount, note='', payment_method='其他',
+                   ledger_id=DEFAULT_LEDGER_ID, currency='CNY', location='',
+                   rating=3, feeling=''):
     """更新指定账本的消费记录"""
     df = load_data(ledger_id)
     if 0 <= index < len(df):
@@ -327,3 +331,86 @@ def get_available_years(df):
         years = [current_year] + years
     
     return years
+
+
+def load_category_budgets(year, month):
+    """加载指定年月的类别预算设置"""
+    budget_data = load_budget()
+    key = f"category_budget_{year}_{month}"
+    if key in budget_data:
+        return budget_data[key]
+    return {}
+
+
+def save_category_budgets(year, month, category_budgets):
+    """保存指定年月的类别预算设置"""
+    budget_data = load_budget()
+    key = f"category_budget_{year}_{month}"
+    budget_data[key] = category_budgets
+    save_budget(budget_data)
+
+
+def get_category_expenses(df, year, month):
+    """获取指定年月每个类别的消费金额"""
+    if df.empty:
+        return {}
+    
+    df = df.copy()
+    df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
+    df = df.dropna(subset=['日期'])
+    
+    if df.empty:
+        return {}
+    
+    filtered = df[(df['日期'].dt.year == year) & (df['日期'].dt.month == month)]
+    
+    if filtered.empty:
+        return {}
+    
+    category_expenses = filtered.groupby('类别')['金额'].sum().to_dict()
+    return category_expenses
+
+
+def check_budget_warnings(df, year, month):
+    """检查预算预警状态
+    返回: {
+        'total': {'used': float, 'budget': float, 'percentage': float, 'warning': bool},
+        'categories': {
+            '餐饮': {'used': float, 'budget': float, 'percentage': float, 'warning': bool},
+            ...
+        }
+    }
+    """
+    budget_data = load_budget()
+    total_budget_key = f"budget_{year}_{month}"
+    total_budget = budget_data.get(total_budget_key, 0)
+    
+    category_budgets = load_category_budgets(year, month)
+    category_expenses = get_category_expenses(df, year, month)
+    
+    summary = get_monthly_summary(df, year, month)
+    total_used = summary['total']
+    
+    result = {
+        'total': {
+            'used': total_used,
+            'budget': total_budget,
+            'percentage': (total_used / total_budget * 100) if total_budget > 0 else 0,
+            'warning': total_budget > 0 and total_used > total_budget
+        },
+        'categories': {}
+    }
+    
+    from config import CATEGORIES
+    for category in CATEGORIES:
+        budget = category_budgets.get(category, 0)
+        used = category_expenses.get(category, 0)
+        percentage = (used / budget * 100) if budget > 0 else 0
+        result['categories'][category] = {
+            'used': used,
+            'budget': budget,
+            'percentage': percentage,
+            'warning': budget > 0 and used > budget
+        }
+    
+    return result
