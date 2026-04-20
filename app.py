@@ -722,6 +722,12 @@ def show_calendar():
         monthly_data = df[mask]
         
         if not monthly_data.empty:
+            # Create a complete list of days for the selected month
+            import calendar
+            num_days = calendar.monthrange(cal_year, cal_month)[1]
+            all_days = pd.date_range(start=f'{cal_year}-{cal_month:02d}-01', periods=num_days, freq='D')
+            all_days_df = pd.DataFrame({'日期': all_days})
+            
             # Group by date
             daily_data = monthly_data.groupby('日期').agg({
                 '金额': 'sum',
@@ -729,14 +735,20 @@ def show_calendar():
             }).reset_index()
             daily_data.columns = ['日期', '总金额', '笔数']
             
+            # Merge with all days to include missing dates
+            daily_data = pd.merge(all_days_df, daily_data, on='日期', how='left').fillna(0)
+            
+            # Add day of week (1-7, where 1=Monday, 7=Sunday)
+            daily_data['星期'] = daily_data['日期'].dt.dayofweek + 1
+            
             # Create calendar heatmap
             fig = px.density_heatmap(
                 daily_data,
                 x=daily_data['日期'].dt.day,
-                y=daily_data['日期'].dt.day_name(),
+                y='星期',
                 z='总金额',
                 color_continuous_scale='YlOrRd',
-                range_color=[0, daily_data['总金额'].max()],
+                range_color=[0, daily_data['总金额'].max() if daily_data['总金额'].max() > 0 else 1],
                 labels={'x': '日期', 'y': '星期', 'z': '消费金额'},
                 template='plotly_white'
             )
@@ -752,13 +764,21 @@ def show_calendar():
                 plot_bgcolor='rgba(0,0,0,0)',
                 paper_bgcolor='rgba(0,0,0,0)',
                 font=dict(family='Inter, Microsoft YaHei, sans-serif'),
-                xaxis=dict(showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+                xaxis=dict(
+                    showgrid=True, 
+                    gridcolor='rgba(200,200,200,0.3)',
+                    tickmode='linear',
+                    tick0=1,
+                    dtick=1,
+                    range=[0.5, num_days + 0.5]
+                ),
                 yaxis=dict(
                     showgrid=True, 
                     gridcolor='rgba(200,200,200,0.3)',
-                    categoryorder='array',
-                    categoryarray=['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
-                    ticktext=['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+                    tickmode='linear',
+                    tick0=1,
+                    dtick=1,
+                    range=[0.5, 7.5]
                 )
             )
             
