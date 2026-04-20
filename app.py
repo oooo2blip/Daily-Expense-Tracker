@@ -713,23 +713,24 @@ def show_calendar():
     
     # Prepare data for calendar heatmap
     df = st.session_state.df.copy()
+    
     if not df.empty:
         # Ensure date column is datetime type
         df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
         df = df.dropna(subset=['日期'])
         
-        # Filter data for selected month
+        # Step 1: Filter DataFrame based on selected year and month from sidebar
         mask = (df['日期'].dt.year == cal_year) & (df['日期'].dt.month == cal_month)
         monthly_data = df[mask]
         
+        # Step 2: Create a complete list of days for the selected month
+        import calendar
+        num_days = calendar.monthrange(cal_year, cal_month)[1]
+        all_days = pd.date_range(start=f'{cal_year}-{cal_month:02d}-01', periods=num_days, freq='D')
+        all_days_df = pd.DataFrame({'日期': all_days})
+        
+        # Step 3: Group by date if there's data
         if not monthly_data.empty:
-            # Create a complete list of days for the selected month
-            import calendar
-            num_days = calendar.monthrange(cal_year, cal_month)[1]
-            all_days = pd.date_range(start=f'{cal_year}-{cal_month:02d}-01', periods=num_days, freq='D')
-            all_days_df = pd.DataFrame({'日期': all_days})
-            
-            # Group by date
             daily_data = monthly_data.groupby('日期').agg({
                 '金额': 'sum',
                 '类别': 'count'
@@ -738,103 +739,106 @@ def show_calendar():
             
             # Merge with all days to include missing dates
             daily_data = pd.merge(all_days_df, daily_data, on='日期', how='left').fillna(0)
-            
-            # Add day of week (1-7, where 1=Monday, 7=Sunday)
-            daily_data['星期'] = daily_data['日期'].dt.dayofweek + 1
-            
-            # Extract day of month (1-31)
-            daily_data['日'] = daily_data['日期'].dt.day
-            
-            # Filter out any days outside 1-31 range (safety check)
-            daily_data = daily_data[(daily_data['日'] >= 1) & (daily_data['日'] <= 31)]
-            
-            # Create calendar heatmap
-            fig = px.density_heatmap(
-                daily_data,
-                x='日',
-                y='星期',
-                z='总金额',
-                color_continuous_scale='YlOrRd',
-                range_color=[0, daily_data['总金额'].max() if daily_data['总金额'].max() > 0 else 1],
-                labels={'x': '日期', 'y': '星期', 'z': '消费金额'},
-                template='plotly_white'
-            )
-            
-            # Customize hover info
-            fig.update_traces(
-                hovertemplate='日期: %{x}日<br>星期: %{y}<br>消费金额: ¥%{z:.2f}<br>笔数: %{customdata[0]}',
-                customdata=daily_data[['笔数']].values
-            )
-            
-            # Update layout
-            fig.update_layout(
-                plot_bgcolor='rgba(0,0,0,0)',
-                paper_bgcolor='rgba(0,0,0,0)',
-                font=dict(family='Inter, Microsoft YaHei, sans-serif'),
-                xaxis=dict(
-                    showgrid=True, 
-                    gridcolor='rgba(200,200,200,0.3)',
-                    tickmode='linear',
-                    tick0=1,
-                    dtick=1,
-                    range=[0.5, num_days + 0.5]
-                ),
-                yaxis=dict(
-                    showgrid=True, 
-                    gridcolor='rgba(200,200,200,0.3)',
-                    tickmode='linear',
-                    tick0=1,
-                    dtick=1,
-                    range=[0.5, 7.5]
-                )
-            )
-            
-            st.plotly_chart(
-                fig, 
-                use_container_width=True,
-                config={
-                    'scrollZoom': False,
-                    'displayModeBar': False
-                }
-            )
-            
-            # Summary statistics
-            st.markdown('<div class="glass-card" style="margin-top: 1.5rem;">', unsafe_allow_html=True)
-            st.subheader("📊 本月统计")
-            
-            total_amount = daily_data['总金额'].sum()
-            total_count = daily_data['笔数'].sum()
-            avg_daily = total_amount / len(daily_data) if len(daily_data) > 0 else 0
-            
-            col_stats1, col_stats2, col_stats3 = st.columns(3)
-            
-            with col_stats1:
-                st.markdown(f"""
-                <div class="kpi-card">
-                    <div class="kpi-value">{format_currency(total_amount)}</div>
-                    <div class="kpi-label">本月总消费</div>
-                </div>
-                """, unsafe_allow_html=True)
-            
-            with col_stats2:
-                st.markdown(f"""
-                <div class="kpi-card">
-                    <div class="kpi-value">{total_count}</div>
-                    <div class="kpi-label">消费笔数</div>
-                </div>
-                """, unsafe_allow_html=True)
-            
-            with col_stats3:
-                st.markdown(f"""
-                <div class="kpi-card">
-                    <div class="kpi-value">{format_currency(avg_daily)}</div>
-                    <div class="kpi-label">日均消费</div>
-                </div>
-                """, unsafe_allow_html=True)
-            
-            st.markdown('</div>', unsafe_allow_html=True)
         else:
-            st.info(f"{cal_year}年{cal_month}月暂无消费记录")
+            # No data for this month, create empty dataframe
+            daily_data = all_days_df.copy()
+            daily_data['总金额'] = 0
+            daily_data['笔数'] = 0
+        
+        # Step 4: Extract day of month (1-31)
+        daily_data['日'] = daily_data['日期'].dt.day
+        
+        # Step 5: Extract week day in ISO format (1=Monday, 7=Sunday)
+        daily_data['星期'] = daily_data['日期'].dt.isocalendar().day
+        
+        # Step 6: Create calendar heatmap
+        fig = px.density_heatmap(
+            daily_data,
+            x='日',
+            y='星期',
+            z='总金额',
+            color_continuous_scale='YlOrRd',
+            range_color=[0, daily_data['总金额'].max() if daily_data['总金额'].max() > 0 else 1],
+            labels={'x': '日期', 'y': '星期', 'z': '消费金额'},
+            template='plotly_white'
+        )
+        
+        # Customize hover info
+        fig.update_traces(
+            hovertemplate='日期: %{x}日<br>星期: %{y}<br>消费金额: ¥%{z:.2f}<br>笔数: %{customdata[0]}',
+            customdata=daily_data[['笔数']].values
+        )
+        
+        # Step 7: Update layout - set x-axis range based on actual days of month
+        # and y-axis in fixed Monday to Sunday order
+        fig.update_layout(
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            font=dict(family='Inter, Microsoft YaHei, sans-serif'),
+            xaxis=dict(
+                showgrid=True, 
+                gridcolor='rgba(200,200,200,0.3)',
+                tickmode='linear',
+                tick0=1,
+                dtick=1,
+                range=[0.5, num_days + 0.5]
+            ),
+            yaxis=dict(
+                showgrid=True, 
+                gridcolor='rgba(200,200,200,0.3)',
+                tickmode='linear',
+                tick0=1,
+                dtick=1,
+                range=[0.5, 7.5],
+                categoryorder='array',
+                categoryarray=[1, 2, 3, 4, 5, 6, 7]
+            )
+        )
+        
+        st.plotly_chart(
+            fig, 
+            use_container_width=True,
+            config={
+                'scrollZoom': False,
+                'displayModeBar': False
+            }
+        )
+        
+        # Summary statistics
+        st.markdown('<div class="glass-card" style="margin-top: 1.5rem;">', unsafe_allow_html=True)
+        st.subheader("📊 本月统计")
+        
+        total_amount = daily_data['总金额'].sum()
+        total_count = daily_data['笔数'].sum()
+        avg_daily = total_amount / len(daily_data) if len(daily_data) > 0 else 0
+        
+        col_stats1, col_stats2, col_stats3 = st.columns(3)
+        
+        with col_stats1:
+            st.markdown(f"""
+            <div class="kpi-card">
+                <div class="kpi-value">{format_currency(total_amount)}</div>
+                <div class="kpi-label">本月总消费</div>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        with col_stats2:
+            st.markdown(f"""
+            <div class="kpi-card">
+                <div class="kpi-value">{total_count}</div>
+                <div class="kpi-label">消费笔数</div>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        with col_stats3:
+            st.markdown(f"""
+            <div class="kpi-card">
+                <div class="kpi-value">{format_currency(avg_daily)}</div>
+                <div class="kpi-label">日均消费</div>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        st.markdown('</div>', unsafe_allow_html=True)
     else:
         st.info("暂无消费记录，点击侧边栏的「快速记账」添加第一条记录吧！")
     
