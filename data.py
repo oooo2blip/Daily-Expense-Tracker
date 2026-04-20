@@ -27,21 +27,32 @@ def init_ledgers():
             json.dump([default_ledger], f, ensure_ascii=False, indent=2)
     else:
         # 检查默认账本是否存在
-        ledgers = load_ledgers()
-        default_exists = any(ledger['id'] == DEFAULT_LEDGER_ID for ledger in ledgers)
-        if not default_exists:
+        try:
+            with open(LEDGERS_FILE, 'r', encoding='utf-8') as f:
+                ledgers = json.load(f)
+            default_exists = any(ledger['id'] == DEFAULT_LEDGER_ID for ledger in ledgers)
+            if not default_exists:
+                default_ledger = {
+                    'id': DEFAULT_LEDGER_ID,
+                    'name': DEFAULT_LEDGER_NAME,
+                    'created_at': datetime.now().isoformat()
+                }
+                ledgers.insert(0, default_ledger)
+                save_ledgers(ledgers)
+        except Exception as e:
+            # 文件读取失败，重新创建默认账本
             default_ledger = {
                 'id': DEFAULT_LEDGER_ID,
                 'name': DEFAULT_LEDGER_NAME,
                 'created_at': datetime.now().isoformat()
             }
-            ledgers.insert(0, default_ledger)
-            save_ledgers(ledgers)
+            with open(LEDGERS_FILE, 'w', encoding='utf-8') as f:
+                json.dump([default_ledger], f, ensure_ascii=False, indent=2)
 
 
 def load_ledgers():
     """加载账本列表"""
-    init_ledgers()
+    init_data_dir()
     try:
         with open(LEDGERS_FILE, 'r', encoding='utf-8') as f:
             return json.load(f)

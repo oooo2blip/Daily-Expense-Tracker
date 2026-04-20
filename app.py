@@ -8,7 +8,7 @@ from data import (
     load_data, save_data, add_expense, update_expense, delete_expense,
     get_monthly_summary, get_trend_data, get_category_trend, get_available_years,
     load_budget, save_budget,
-    load_ledgers, create_ledger, delete_ledger, get_ledger_name, import_ledger_data,
+    load_ledgers, create_ledger, delete_ledger, get_ledger_name, import_ledger_data, init_ledgers,
     DEFAULT_LEDGER_ID
 )
 
@@ -20,6 +20,9 @@ st.set_page_config(
 )
 
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+
+# 初始化账本列表
+init_ledgers()
 
 if 'current_ledger' not in st.session_state:
     st.session_state.current_ledger = DEFAULT_LEDGER_ID
