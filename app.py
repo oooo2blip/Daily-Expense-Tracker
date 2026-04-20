@@ -430,6 +430,7 @@ def show_structure():
     
     df = st.session_state.df.copy()
     if not df.empty:
+        df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
         df = df.dropna(subset=['日期'])
         if not df.empty:
             df['星期'] = df['日期'].dt.day_name()
@@ -479,6 +480,7 @@ def show_details():
         st.markdown('</div>', unsafe_allow_html=True)
         return
     
+    df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
     df = df.sort_values('日期', ascending=False).reset_index(drop=True)
     
     col1, col2, col3 = st.columns(3)

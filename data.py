@@ -67,6 +67,7 @@ def get_monthly_summary(df, year, month):
         }
     
     df = df.copy()
+    df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
     df = df.dropna(subset=['日期'])
     
     if df.empty:
@@ -105,6 +106,7 @@ def get_trend_data(df, months=6):
         return pd.DataFrame()
     
     df = df.copy()
+    df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
     df = df.dropna(subset=['日期'])
     
     if df.empty:
@@ -123,6 +125,7 @@ def get_category_trend(df):
         return pd.DataFrame()
     
     df = df.copy()
+    df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
     df = df.dropna(subset=['日期'])
     
     if df.empty:
@@ -139,7 +142,7 @@ def get_available_years(df):
     if df.empty:
         return [datetime.now().year]
     
-    valid_dates = df['日期'].dropna()
+    valid_dates = pd.to_datetime(df['日期'], errors='coerce').dropna()
     if valid_dates.empty:
         return [datetime.now().year]
     
