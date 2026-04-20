@@ -2,7 +2,7 @@ import pandas as pd
 import os
 import json
 from datetime import datetime
-from config import CATEGORIES, PAYMENT_METHODS
+from config import CATEGORIES, PAYMENT_METHODS, CURRENCIES
 
 DATA_FILE = 'data/expenses.csv'
 BUDGET_FILE = 'data/budget.json'
@@ -83,8 +83,8 @@ def create_ledger(name):
     # 创建对应的CSV文件
     ledger_file = get_ledger_file(ledger_id)
     init_data_dir()
-    # 创建空的CSV文件
-    df = pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式', '币种', '地点', '评分', '感受'])
+    # 创建空的CSV文件，包含新字段
+    df = pd.DataFrame(columns=['日期', '类别', '金额', '币种', '支付方式', '地点', '评分', '感受', '备注'])
     df.to_csv(ledger_file, index=False, encoding='utf-8-sig')
     return new_ledger
 
@@ -140,22 +140,22 @@ def load_data(ledger_id=DEFAULT_LEDGER_ID):
             df = pd.read_csv(ledger_file, parse_dates=['日期'])
             df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
             df['金额'] = pd.to_numeric(df['金额'], errors='coerce')
-            # 确保币种列存在，默认值为'cny'
-            if '币种' not in df.columns:
-                df['币种'] = 'cny'
-            # 确保地点列存在，默认值为空字符串
-            if '地点' not in df.columns:
-                df['地点'] = ''
-            # 确保评分列存在，默认值为0
-            if '评分' not in df.columns:
-                df['评分'] = 0
-            # 确保感受列存在，默认值为空字符串
-            if '感受' not in df.columns:
-                df['感受'] = ''
+            # 兼容旧数据，添加缺失的字段
+            required_columns = ['日期', '类别', '金额', '币种', '支付方式', '地点', '评分', '感受', '备注']
+            for col in required_columns:
+                if col not in df.columns:
+                    if col == '币种':
+                        df[col] = 'CNY'
+                    elif col == '评分':
+                        df[col] = 3
+                    else:
+                        df[col] = ''
+            # 确保列顺序正确
+            df = df[required_columns]
             return df
         except Exception as e:
-            return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式', '币种', '地点', '评分', '感受'])
-    return pd.DataFrame(columns=['日期', '类别', '金额', '备注', '支付方式', '币种', '地点', '评分', '感受'])
+            return pd.DataFrame(columns=['日期', '类别', '金额', '币种', '支付方式', '地点', '评分', '感受', '备注'])
+    return pd.DataFrame(columns=['日期', '类别', '金额', '币种', '支付方式', '地点', '评分', '感受', '备注'])
 
 def save_data(df, ledger_id=DEFAULT_LEDGER_ID):
     """保存指定账本的数据"""
@@ -163,37 +163,37 @@ def save_data(df, ledger_id=DEFAULT_LEDGER_ID):
     ledger_file = get_ledger_file(ledger_id)
     df.to_csv(ledger_file, index=False, encoding='utf-8-sig')
 
-def add_expense(date, category, amount, note, payment_method, currency='cny', location='', rating=0, feeling='', ledger_id=DEFAULT_LEDGER_ID):
+def add_expense(date, category, amount, currency, payment_method, location, rating, feeling, note, ledger_id=DEFAULT_LEDGER_ID):
     """添加消费记录到指定账本"""
     df = load_data(ledger_id)
     new_expense = pd.DataFrame({
         '日期': [date],
         '类别': [category],
         '金额': [float(amount)],
-        '备注': [note if note else ''],
+        '币种': [currency if currency else 'CNY'],
         '支付方式': [payment_method],
-        '币种': [currency],
         '地点': [location if location else ''],
-        '评分': [int(rating)],
-        '感受': [feeling if feeling else '']
+        '评分': [int(rating) if rating else 3],
+        '感受': [feeling if feeling else ''],
+        '备注': [note if note else '']
     })
     df = pd.concat([df, new_expense], ignore_index=True)
     save_data(df, ledger_id)
     return df
 
-def update_expense(index, date, category, amount, note, payment_method, currency='cny', location='', rating=0, feeling='', ledger_id=DEFAULT_LEDGER_ID):
+def update_expense(index, date, category, amount, currency, payment_method, location, rating, feeling, note, ledger_id=DEFAULT_LEDGER_ID):
     """更新指定账本的消费记录"""
     df = load_data(ledger_id)
     if 0 <= index < len(df):
         df.loc[index, '日期'] = date
         df.loc[index, '类别'] = category
         df.loc[index, '金额'] = float(amount)
-        df.loc[index, '备注'] = note if note else ''
+        df.loc[index, '币种'] = currency if currency else 'CNY'
         df.loc[index, '支付方式'] = payment_method
-        df.loc[index, '币种'] = currency
         df.loc[index, '地点'] = location if location else ''
-        df.loc[index, '评分'] = int(rating)
+        df.loc[index, '评分'] = int(rating) if rating else 3
         df.loc[index, '感受'] = feeling if feeling else ''
+        df.loc[index, '备注'] = note if note else ''
         save_data(df, ledger_id)
     return df
 
@@ -213,18 +213,6 @@ def import_ledger_data(csv_file, ledger_id):
         imported_df['金额'] = pd.to_numeric(imported_df['金额'], errors='coerce')
         required_cols = ['日期', '类别', '金额', '备注', '支付方式']
         if all(col in imported_df.columns for col in required_cols):
-            # 确保币种列存在，默认值为'cny'
-            if '币种' not in imported_df.columns:
-                imported_df['币种'] = 'cny'
-            # 确保地点列存在，默认值为空字符串
-            if '地点' not in imported_df.columns:
-                imported_df['地点'] = ''
-            # 确保评分列存在，默认值为0
-            if '评分' not in imported_df.columns:
-                imported_df['评分'] = 0
-            # 确保感受列存在，默认值为空字符串
-            if '感受' not in imported_df.columns:
-                imported_df['感受'] = ''
             # 加载现有数据
             existing_df = load_data(ledger_id)
             # 合并数据

@@ -5,6 +5,8 @@ from datetime import datetime
 
 CATEGORIES = ['餐饮', '购物', '交通', '娱乐', '居住', '医疗', '教育', '其他']
 PAYMENT_METHODS = ['现金', '支付宝', '微信', '信用卡', '银行卡', '其他']
+CURRENCIES = ['CNY', 'USD', 'EUR', 'GBP', 'JPY', 'HKD', '其他']
+RATINGS = [1, 2, 3, 4, 5]
 
 PASTEL_COLORS = px.colors.qualitative.Pastel
 COLOR_MAP = {cat: PASTEL_COLORS[i % len(PASTEL_COLORS)] for i, cat in enumerate(CATEGORIES)}
