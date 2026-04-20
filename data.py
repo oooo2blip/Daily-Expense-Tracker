@@ -14,6 +14,7 @@ def load_data():
     if os.path.exists(DATA_FILE):
         try:
             df = pd.read_csv(DATA_FILE, parse_dates=['日期'])
+            df['日期'] = pd.to_datetime(df['日期'], errors='coerce')
             df['金额'] = pd.to_numeric(df['金额'], errors='coerce')
             return df
         except Exception as e:
@@ -61,7 +62,8 @@ def get_monthly_summary(df, year, month):
             'total': 0,
             'category_summary': pd.DataFrame(),
             'payment_summary': pd.DataFrame(),
-            'daily_summary': pd.DataFrame()
+            'daily_summary': pd.DataFrame(),
+            'count': 0
         }
     
     filtered = df[(df['日期'].dt.year == year) & (df['日期'].dt.month == month)]
