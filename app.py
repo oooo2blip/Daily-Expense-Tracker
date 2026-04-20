@@ -782,7 +782,14 @@ def show_calendar():
                 )
             )
             
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(
+                fig, 
+                use_container_width=True,
+                config={
+                    'scrollZoom': False,
+                    'displayModeBar': False
+                }
+            )
             
             # Summary statistics
             st.markdown('<div class="glass-card" style="margin-top: 1.5rem;">', unsafe_allow_html=True)
